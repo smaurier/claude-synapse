@@ -74,7 +74,7 @@ describe("hooks.json — répartition index / rappel", () => {
 // 10/12/2026 : le rappel vit dans un serveur résident. Le préchauffer à
 // l'ouverture de chaque session évite au premier prompt de payer le
 // chargement du modèle ; ça ne doit jamais retarder l'ouverture elle-même.
-describe("hooks.json — serveur de rappel", () => {
+describe("hooks.json : serveur de rappel", () => {
   it("SessionStart préchauffe le serveur, en arrière-plan, pour toutes les sources (démarrage, reprise, /clear, compactage)", () => {
     const warm = (hooks.hooks.SessionStart ?? []).find((g) => g.hooks.some((h) => h.command.includes("recallWarmCli.js")));
 
