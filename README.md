@@ -111,7 +111,7 @@ See [`docs/DESIGN.md`](docs/DESIGN.md) for the full reasoning and trade-offs, no
 
 ## Status
 
-Used every day by its author across two machines. 600+ tests, CI on Ubuntu and Windows.
+Used every day by its author across two machines. 700+ tests, CI on Ubuntu and Windows.
 The design decisions, the trade-offs made on purpose and the known limits are documented in
 [`docs/DESIGN.md`](docs/DESIGN.md).
 
