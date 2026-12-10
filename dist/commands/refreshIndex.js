@@ -78,7 +78,7 @@ export async function runRefreshIndex(pluginDataDir, projectDir, pluginRoot, sho
     if (projectDir) {
         ensureCurrentProjectLinked(projectDir, localConfig.hubClonePath);
     }
-    const { completed: indexCompleted, filesEmbedded } = await refreshHubIndex(localConfig.hubClonePath, {
+    const { completed: indexCompleted, filesEmbedded, vectorsMigrated } = await refreshHubIndex(localConfig.hubClonePath, {
         shouldStop,
         // Imported here, not at the top of the file: embeddingProvider.js loads
         // the embedding library, which an unchanged corpus must never pay for.
@@ -89,7 +89,12 @@ export async function runRefreshIndex(pluginDataDir, projectDir, pluginRoot, sho
     });
     // A rebuild cut short by the ceiling has no time left for a rewrite.
     const indexCompacted = indexCompleted ? compactHubIndex(localConfig.hubClonePath) : null;
-    const index = { indexCompleted, filesEmbedded, ...(indexCompacted && { indexCompacted }) };
+    const index = {
+        indexCompleted,
+        filesEmbedded,
+        ...(vectorsMigrated > 0 && { vectorsMigrated }),
+        ...(indexCompacted && { indexCompacted }),
+    };
     // Read once, shared by both triggers below. Unlike the audit, the ideas-refresh
     // signal doesn't need projectDir (no linkPath to derive — it never runs anything
     // itself, see the file-level comment), so it's checked unconditionally.

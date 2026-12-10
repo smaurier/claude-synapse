@@ -21,14 +21,61 @@
  * machine built the index — not tied to an absolute, machine-specific clone
  * location.
  */
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { resolveCorpusRoot } from "../config/config.js";
 const SKIP_DIRS = new Set([".git", "node_modules", ".synapse"]);
+/**
+ * Every corpus file with its size and modification time, without opening
+ * one. Measured 10/12/2026 on the pro workstation (362 files, 4 MB): 10 to
+ * 20 ms, against 0.8 s to READ them on a quiet machine and up to 11.5 s under
+ * load, the corporate antivirus scanning each file as it is opened. Whoever
+ * reads the corpus often (the refresh, the recall server) asks this first.
+ */
+export function statCorpus(rootDir) {
+    const entries = [];
+    walk(rootDir, rootDir, entries);
+    return entries.sort((a, b) => a.path.localeCompare(b.path));
+}
 export function loadCorpus(rootDir) {
-    const files = [];
-    walk(rootDir, rootDir, files);
-    return files.sort((a, b) => a.path.localeCompare(b.path));
+    return statCorpus(rootDir).map((entry) => ({ path: entry.path, content: readFileSync(entry.absolutePath, "utf8") }));
+}
+/** One string that changes whenever a corpus file is added, removed,
+ *  resized or rewritten, computed from statCorpus alone. */
+export function corpusStatManifest(rootDir, entries) {
+    const hash = createHash("sha256").update(rootDir).update("\0");
+    for (const entry of entries)
+        hash.update(`${entry.path}\t${entry.size}\t${entry.mtimeMs}\n`);
+    return hash.digest("hex");
+}
+/**
+ * The corpus kept in memory by a long-lived process, re-reading only the
+ * files whose size or modification time changed since the last load (see
+ * statCorpus for why opening files is what costs).
+ */
+export class CorpusCache {
+    cache = new Map();
+    /** Files actually opened since this cache was created: what a test counts. */
+    filesRead = 0;
+    load(rootDir) {
+        const entries = statCorpus(rootDir);
+        const seen = new Set();
+        const files = entries.map((entry) => {
+            seen.add(entry.absolutePath);
+            const cached = this.cache.get(entry.absolutePath);
+            if (cached && cached.size === entry.size && cached.mtimeMs === entry.mtimeMs)
+                return { path: entry.path, content: cached.content };
+            const content = readFileSync(entry.absolutePath, "utf8");
+            this.filesRead += 1;
+            this.cache.set(entry.absolutePath, { size: entry.size, mtimeMs: entry.mtimeMs, content });
+            return { path: entry.path, content };
+        });
+        for (const absolutePath of this.cache.keys())
+            if (!seen.has(absolutePath))
+                this.cache.delete(absolutePath);
+        return files;
+    }
 }
 /**
  * The corpusRoot-aware entrypoint: what searchHub / hybridSearchHub /
@@ -59,10 +106,7 @@ function walk(rootDir, dir, out) {
             walk(rootDir, full, out);
         }
         else if (entry.endsWith(".md")) {
-            out.push({
-                path: relative(rootDir, full).split(sep).join("/"),
-                content: readFileSync(full, "utf8"),
-            });
+            out.push({ path: relative(rootDir, full).split(sep).join("/"), absolutePath: full, size: stat.size, mtimeMs: stat.mtimeMs });
         }
     }
 }

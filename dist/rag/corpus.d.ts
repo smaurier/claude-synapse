@@ -22,7 +22,35 @@
  * location.
  */
 import type { CorpusFile } from "./hash.js";
+export interface CorpusEntry {
+    path: string;
+    absolutePath: string;
+    size: number;
+    mtimeMs: number;
+}
+/**
+ * Every corpus file with its size and modification time, without opening
+ * one. Measured 10/12/2026 on the pro workstation (362 files, 4 MB): 10 to
+ * 20 ms, against 0.8 s to READ them on a quiet machine and up to 11.5 s under
+ * load, the corporate antivirus scanning each file as it is opened. Whoever
+ * reads the corpus often (the refresh, the recall server) asks this first.
+ */
+export declare function statCorpus(rootDir: string): CorpusEntry[];
 export declare function loadCorpus(rootDir: string): CorpusFile[];
+/** One string that changes whenever a corpus file is added, removed,
+ *  resized or rewritten, computed from statCorpus alone. */
+export declare function corpusStatManifest(rootDir: string, entries: CorpusEntry[]): string;
+/**
+ * The corpus kept in memory by a long-lived process, re-reading only the
+ * files whose size or modification time changed since the last load (see
+ * statCorpus for why opening files is what costs).
+ */
+export declare class CorpusCache {
+    private readonly cache;
+    /** Files actually opened since this cache was created: what a test counts. */
+    filesRead: number;
+    load(rootDir: string): CorpusFile[];
+}
 /**
  * The corpusRoot-aware entrypoint: what searchHub / hybridSearchHub /
  * refreshHubIndex / brainStatus / runBrainLint / synapseDoctor actually

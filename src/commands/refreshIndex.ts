@@ -59,6 +59,9 @@ export interface RefreshIndexResult {
   /** False when the time ceiling cut the rebuild short (see refreshCeiling.ts). */
   indexCompleted: boolean;
   filesEmbedded: number;
+  /** Present only on the run that converted a 0.1.17-or-earlier index to
+   *  Float32 blobs: how many vectors it rewrote. */
+  vectorsMigrated?: number;
   /** Present only when the index file was rewritten to give its free pages back. */
   indexCompacted?: IndexCompaction;
   auditTriggered: boolean;
@@ -101,7 +104,7 @@ export async function runRefreshIndex(
   if (projectDir) {
     ensureCurrentProjectLinked(projectDir, localConfig.hubClonePath);
   }
-  const { completed: indexCompleted, filesEmbedded } = await refreshHubIndex(localConfig.hubClonePath, {
+  const { completed: indexCompleted, filesEmbedded, vectorsMigrated } = await refreshHubIndex(localConfig.hubClonePath, {
     shouldStop,
     // Imported here, not at the top of the file: embeddingProvider.js loads
     // the embedding library, which an unchanged corpus must never pay for.
@@ -112,7 +115,12 @@ export async function runRefreshIndex(
   });
   // A rebuild cut short by the ceiling has no time left for a rewrite.
   const indexCompacted = indexCompleted ? compactHubIndex(localConfig.hubClonePath) : null;
-  const index = { indexCompleted, filesEmbedded, ...(indexCompacted && { indexCompacted }) };
+  const index = {
+    indexCompleted,
+    filesEmbedded,
+    ...(vectorsMigrated > 0 && { vectorsMigrated }),
+    ...(indexCompacted && { indexCompacted }),
+  };
 
   // Read once, shared by both triggers below. Unlike the audit, the ideas-refresh
   // signal doesn't need projectDir (no linkPath to derive — it never runs anything

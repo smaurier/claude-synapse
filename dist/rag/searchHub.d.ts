@@ -30,7 +30,19 @@ export interface RefreshHubIndexOptions {
      *  embedding library is loaded: where the caller points the model cache. */
     beforeEmbedding?: () => void | Promise<void>;
 }
+export interface RefreshHubOutcome extends RebuildOutcome {
+    /** Vectors rewritten from JSON text to Float32 blobs (store.ts): non-zero
+     *  only on the first refresh after an upgrade from 0.1.17 or earlier. */
+    vectorsMigrated: number;
+}
 /** Rebuilds the hub's index if the corpus changed since last time, without
  *  running a search — what the SessionStart refresh hook calls. Same store
- *  location and staleness rule as searchHub(), just without a query. */
-export declare function refreshHubIndex(hubClonePath: string, options?: RefreshHubIndexOptions): Promise<RebuildOutcome>;
+ *  location and staleness rule as searchHub(), just without a query.
+ *
+ *  10/12/2026 : an unchanged corpus is recognised from file sizes and
+ *  modification times alone (statCorpus), before any file is opened. Reading
+ *  the 362 files of the pro workstation's hub cost up to 11.5 s under load,
+ *  and the refresh found nothing to do in nearly every run. The stat
+ *  manifest is the one taken BEFORE reading: a file written during a rebuild
+ *  keeps a different modification time, so the next run checks it again. */
+export declare function refreshHubIndex(hubClonePath: string, options?: RefreshHubIndexOptions): Promise<RefreshHubOutcome>;
