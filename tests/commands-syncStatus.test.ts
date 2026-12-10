@@ -97,7 +97,9 @@ describe("cache", () => {
   });
 });
 
-describe("detectRepoStatus", () => {
+// Each case runs a dozen real git processes: 7.5 s measured for "diverged" on
+// a workstation whose antivirus scans every process start (19/11 and 10/12/2026).
+describe("detectRepoStatus", { timeout: 30_000 }, () => {
   it("reports 'ok' for a repo aligned with its remote", async () => {
     const remote = join(root, "remote.git");
     const local = join(root, "local");
@@ -195,7 +197,7 @@ describe("detectRepoStatus", () => {
   });
 });
 
-describe("getSyncStatus with cache", () => {
+describe("getSyncStatus with cache", { timeout: 30_000 }, () => {
   it("uses cache when entry is fresh (younger than TTL)", async () => {
     const local = join(root, "local");
     initGitRepo(local);
