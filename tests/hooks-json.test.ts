@@ -70,3 +70,24 @@ describe("hooks.json — répartition index / rappel", () => {
     for (const h of rebuilds) expect(h.command).toContain('"${CLAUDE_PLUGIN_DATA}"');
   });
 });
+
+// 10/12/2026 : le rappel vit dans un serveur résident. Le préchauffer à
+// l'ouverture de chaque session évite au premier prompt de payer le
+// chargement du modèle ; ça ne doit jamais retarder l'ouverture elle-même.
+describe("hooks.json — serveur de rappel", () => {
+  it("SessionStart préchauffe le serveur, en arrière-plan, pour toutes les sources (démarrage, reprise, /clear, compactage)", () => {
+    const warm = (hooks.hooks.SessionStart ?? []).find((g) => g.hooks.some((h) => h.command.includes("recallWarmCli.js")));
+
+    expect(warm).toBeDefined();
+    expect(warm?.matcher).toBeUndefined();
+    expect(warm?.hooks[0]?.async).toBe(true);
+    expect(warm?.hooks[0]?.command).toContain('"${CLAUDE_PLUGIN_DATA}"');
+  });
+
+  it("le rappel reste un seul hook UserPromptSubmit synchrone : sa réponse doit arriver avant le prompt", () => {
+    const recall = commandsOf("UserPromptSubmit");
+
+    expect(recall).toHaveLength(1);
+    expect(recall[0]?.async).not.toBe(true);
+  });
+});

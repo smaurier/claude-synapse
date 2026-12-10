@@ -81,4 +81,8 @@ export declare function rebuildIfStale(store: VectorStore, corpus: CorpusFile[],
  *  un autre embedder n'est pas comparable à la requête (on s'abstient —
  *  même règle du `null` que rebuildIfStale : invérifiable ≠ différent). */
 export declare function searchIndex(store: VectorStore, corpus: CorpusFile[], embed: EmbeddingProvider, embedderIdentity: string | null, query: string, topK?: number): Promise<SearchResult[]>;
+/** Chunk-level hits down to one result per source file still in the corpus,
+ *  each carrying its best chunk: the second half of searchIndex, shared
+ *  with the recall server, which searches its in-memory matrix instead. */
+export declare function collapseChunkResults(chunkResults: SearchResult[], corpus: CorpusFile[], topK: number): SearchResult[];
 export declare function brainSearch(store: VectorStore, corpus: CorpusFile[], embed: EmbeddingProvider, embedderIdentity: string | null, query: string, topK?: number, chunkFn?: ChunkFn): Promise<SearchResult[]>;

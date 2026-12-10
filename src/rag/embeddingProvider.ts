@@ -53,7 +53,13 @@ let tokenizerPromise: Promise<PreTrainedTokenizer> | null = null;
 let extractorPromise: Promise<FeatureExtractionPipeline> | null = null;
 
 async function getTokenizer(): Promise<PreTrainedTokenizer> {
-  tokenizerPromise ??= AutoTokenizer.from_pretrained(MODEL_ID);
+  // A failed load is forgotten, not cached: in a long-lived process (the
+  // recall server) one transient failure would otherwise fail every later
+  // call until the process died.
+  tokenizerPromise ??= AutoTokenizer.from_pretrained(MODEL_ID).catch((err: unknown) => {
+    tokenizerPromise = null;
+    throw err;
+  });
   return tokenizerPromise;
 }
 
@@ -64,7 +70,10 @@ async function getExtractor(): Promise<FeatureExtractionPipeline> {
   // variant. Same 384-dim output; not re-validated for embedding-quality
   // loss vs fp32 (quantization is a known, generally small trade-off for
   // sentence-similarity tasks, but that's an assumption, not measured here).
-  extractorPromise ??= pipeline("feature-extraction", MODEL_ID, { dtype: "q8" });
+  extractorPromise ??= pipeline("feature-extraction", MODEL_ID, { dtype: "q8" }).catch((err: unknown) => {
+    extractorPromise = null;
+    throw err;
+  });
   return extractorPromise;
 }
 
@@ -105,4 +114,51 @@ export async function embedLocal(text: string): Promise<number[]> {
   const extractor = await getExtractor();
   const output = await extractor(text, { pooling: "mean", normalize: true });
   return Array.from(output.data as Float32Array);
+}
+
+/** At most this many windows of a long prompt are embedded: past four, the
+ *  cost grows (each window is a model pass) and a prompt that long is
+ *  usually a pasted document, whose gist four spread windows already carry. */
+export const MAX_QUERY_WINDOWS = 4;
+
+/** `max` items spread evenly over `items`, first and last included. */
+export function spreadPick<T>(items: T[], max: number): T[] {
+  if (items.length <= max) return items;
+  if (max <= 1) return items.slice(0, max);
+  return Array.from({ length: max }, (_, i) => items[Math.round((i * (items.length - 1)) / (max - 1))] as T);
+}
+
+/** Mean of unit vectors laid end to end in `data`, normalised again. */
+export function meanUnitVector(data: ArrayLike<number>, rows: number, dim: number): number[] {
+  const mean = new Array<number>(dim).fill(0);
+  for (let row = 0; row < rows; row++) for (let i = 0; i < dim; i++) mean[i]! += data[row * dim + i] ?? 0;
+  const norm = Math.sqrt(mean.reduce((sum, x) => sum + x * x, 0));
+  return norm === 0 ? mean : mean.map((x) => x / norm);
+}
+
+/**
+ * Embeds a PROMPT, as opposed to a corpus chunk (10/12/2026).
+ *
+ * A prompt went to the model whole. The tokenizer cuts at 512 tokens
+ * (model_max_length), but the model was trained on 128: between the two it
+ * works outside what it learnt, and that cost 1 to 2 s per long prompt on
+ * the pro workstation; past 512 the end of the prompt was simply dropped.
+ * The corpus has always been cut into windows of MAX_CONTENT_TOKENS, so the
+ * prompt is now cut the same way, at most MAX_QUERY_WINDOWS windows spread
+ * over the whole text, and their vectors averaged. A prompt that fits in one
+ * window is embedded exactly as before.
+ *
+ * Measured the same day on a long prompt (notes, then a question at the end)
+ * against the memory it was about: 0.24 sent whole, below MIN_SCORE 0.45 so
+ * no recall at all; 0.51 cut into windows.
+ */
+export async function embedQuery(text: string): Promise<number[]> {
+  const tokenizer = await getTokenizer();
+  const windows = chunkFileByTokens("prompt", text, toTokenizerAdapter(tokenizer), MAX_CONTENT_TOKENS, OVERLAP_TOKENS);
+  if (windows.length <= 1) return embedLocal(text);
+  const picked = spreadPick(windows, MAX_QUERY_WINDOWS).map((w) => w.text);
+  const extractor = await getExtractor();
+  const output = await extractor(picked, { pooling: "mean", normalize: true });
+  const dim = output.dims.at(-1) ?? 0;
+  return meanUnitVector(output.data as Float32Array, picked.length, dim);
 }

@@ -25,6 +25,7 @@
  * word", not silently ASCII-only.
  */
 import { type SearchHubOptions } from "./searchHub.js";
+import type { SearchResult } from "./store.js";
 export declare function findExactMatches(corpus: {
     path: string;
     content: string;
@@ -75,3 +76,10 @@ export declare function applySupersession(results: HybridResult[], corpus: {
  * showing the same file twice.
  */
 export declare function hybridSearchHub(hubClonePath: string, query: string, topK?: number, options?: SearchHubOptions): Promise<HybridResult[]>;
+/** Exact matches of `query` in `corpus` first, then the semantic results
+ *  not already found exactly, then supersession: hybridSearchHub without
+ *  its I/O, for a caller that already holds the corpus and the scores. */
+export declare function mergeHybridResults(corpus: {
+    path: string;
+    content: string;
+}[], query: string, semanticResults: SearchResult[], topK: number): HybridResult[];

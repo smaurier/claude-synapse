@@ -27,6 +27,7 @@
 
 import { loadHubCorpus } from "./corpus.js";
 import { searchHub, type SearchHubOptions } from "./searchHub.js";
+import type { SearchResult } from "./store.js";
 import { extractFrontmatter } from "../commands/brainLint.js";
 
 function escapeRegExp(s: string): string {
@@ -107,11 +108,21 @@ export async function hybridSearchHub(
   options: SearchHubOptions = {},
 ): Promise<HybridResult[]> {
   const corpus = loadHubCorpus(hubClonePath);
+  const semanticResults = await searchHub(hubClonePath, query, topK, options);
+  return mergeHybridResults(corpus, query, semanticResults, topK);
+}
+
+/** Exact matches of `query` in `corpus` first, then the semantic results
+ *  not already found exactly, then supersession: hybridSearchHub without
+ *  its I/O, for a caller that already holds the corpus and the scores. */
+export function mergeHybridResults(
+  corpus: { path: string; content: string }[],
+  query: string,
+  semanticResults: SearchResult[],
+  topK: number,
+): HybridResult[] {
   const exactPaths = findExactMatches(corpus, query);
   const exactSet = new Set(exactPaths);
-
-  const semanticResults = await searchHub(hubClonePath, query, topK, options);
-
   const merged: HybridResult[] = [
     ...exactPaths.map((path): HybridResult => ({ path, score: 1, matchType: "exact" })),
     ...semanticResults.filter((r) => !exactSet.has(r.path)).map((r): HybridResult => ({ ...r, matchType: "semantic" })),

@@ -34,3 +34,28 @@ export declare function chunkFileForEmbedding(path: string, content: string): Pr
  * text), warn loudly instead of letting the model truncate in silence.
  */
 export declare function embedLocal(text: string): Promise<number[]>;
+/** At most this many windows of a long prompt are embedded: past four, the
+ *  cost grows (each window is a model pass) and a prompt that long is
+ *  usually a pasted document, whose gist four spread windows already carry. */
+export declare const MAX_QUERY_WINDOWS = 4;
+/** `max` items spread evenly over `items`, first and last included. */
+export declare function spreadPick<T>(items: T[], max: number): T[];
+/** Mean of unit vectors laid end to end in `data`, normalised again. */
+export declare function meanUnitVector(data: ArrayLike<number>, rows: number, dim: number): number[];
+/**
+ * Embeds a PROMPT, as opposed to a corpus chunk (10/12/2026).
+ *
+ * A prompt went to the model whole. The tokenizer cuts at 512 tokens
+ * (model_max_length), but the model was trained on 128: between the two it
+ * works outside what it learnt, and that cost 1 to 2 s per long prompt on
+ * the pro workstation; past 512 the end of the prompt was simply dropped.
+ * The corpus has always been cut into windows of MAX_CONTENT_TOKENS, so the
+ * prompt is now cut the same way, at most MAX_QUERY_WINDOWS windows spread
+ * over the whole text, and their vectors averaged. A prompt that fits in one
+ * window is embedded exactly as before.
+ *
+ * Measured the same day on a long prompt (notes, then a question at the end)
+ * against the memory it was about: 0.24 sent whole, below MIN_SCORE 0.45 so
+ * no recall at all; 0.51 cut into windows.
+ */
+export declare function embedQuery(text: string): Promise<number[]>;
