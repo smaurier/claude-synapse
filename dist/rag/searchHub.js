@@ -11,7 +11,8 @@
  */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { loadHubCorpus } from "./corpus.js";
+import { corpusStatManifest, loadCorpus, loadHubCorpus, statCorpus } from "./corpus.js";
+import { resolveCorpusRoot } from "../config/config.js";
 import { ensurePinnedEmbeddingModel, getEmbedderIdentity } from "./embedderIdentity.js";
 import { VectorStore } from "./store.js";
 import { isIndexCurrent } from "./search.js";
@@ -52,17 +53,37 @@ export async function searchHub(hubClonePath, query, topK = 10, options = {}) {
 }
 /** Rebuilds the hub's index if the corpus changed since last time, without
  *  running a search — what the SessionStart refresh hook calls. Same store
- *  location and staleness rule as searchHub(), just without a query. */
+ *  location and staleness rule as searchHub(), just without a query.
+ *
+ *  10/12/2026 : an unchanged corpus is recognised from file sizes and
+ *  modification times alone (statCorpus), before any file is opened. Reading
+ *  the 362 files of the pro workstation's hub cost up to 11.5 s under load,
+ *  and the refresh found nothing to do in nearly every run. The stat
+ *  manifest is the one taken BEFORE reading: a file written during a rebuild
+ *  keeps a different modification time, so the next run checks it again. */
 export async function refreshHubIndex(hubClonePath, options = {}) {
     ensurePinnedEmbeddingModel(hubClonePath);
     const store = openHubStore(hubClonePath);
     try {
-        const corpus = loadHubCorpus(hubClonePath);
-        if (isIndexCurrent(store, corpus, getEmbedderIdentity()))
-            return { completed: true, filesEmbedded: 0 };
+        const vectorsMigrated = store.migrateTextEmbeddings();
+        const corpusRoot = resolveCorpusRoot(hubClonePath);
+        const identity = getEmbedderIdentity();
+        const manifest = corpusStatManifest(corpusRoot, statCorpus(corpusRoot));
+        const sameEmbedder = identity === null || store.getEmbedderIdentity() === identity;
+        if (sameEmbedder && store.getFingerprint() !== null && store.getStatManifest() === manifest) {
+            return { completed: true, filesEmbedded: 0, vectorsMigrated };
+        }
+        const corpus = loadCorpus(corpusRoot);
+        if (isIndexCurrent(store, corpus, identity)) {
+            store.setStatManifest(manifest);
+            return { completed: true, filesEmbedded: 0, vectorsMigrated };
+        }
         await options.beforeEmbedding?.();
         const { rebuildIndexIfStale } = await loadEmbeddingPipeline();
-        return await rebuildIndexIfStale(store, corpus, options.shouldStop);
+        const outcome = await rebuildIndexIfStale(store, corpus, options.shouldStop);
+        if (outcome.completed)
+            store.setStatManifest(manifest);
+        return { ...outcome, vectorsMigrated };
     }
     finally {
         store.close();

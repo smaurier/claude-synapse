@@ -194,7 +194,7 @@ describe("VectorStore — verrou SQLite concurrent", () => {
 // chunks d'une fiche de 693 Ko. SQLite réutilise ces pages mais ne rend jamais
 // la place : seul un VACUUM la rend.
 describe("VectorStore.compactIfMostlyFree", () => {
-  const bigEmbedding = Array.from({ length: 10_000 }, (_, i) => i / 10_000); // about 72 Ko per row
+  const bigEmbedding = Array.from({ length: 20_000 }, (_, i) => i / 20_000); // 80 Ko per row as Float32
   const fillThenEmpty = (rows: number): void => {
     for (let i = 0; i < rows; i++) store.upsert(`junk-${i}`, bigEmbedding);
     store.clear();

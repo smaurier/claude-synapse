@@ -71,6 +71,9 @@ async function main(): Promise<void> {
     if (!result.indexCompleted) {
       console.log(`synapse: rafraîchissement de l'index interrompu au plafond de ${maxMs / 1000} s, la suite au prochain lancement.`);
     }
+    if (result.vectorsMigrated) {
+      console.log(`synapse: index converti au format binaire, ${result.vectorsMigrated} vecteurs réécrits.`);
+    }
     if (result.indexCompacted) {
       const mo = (bytes: number): string => (bytes / 1e6).toFixed(1);
       console.log(`synapse: index compacté, ${mo(result.indexCompacted.beforeBytes)} Mo → ${mo(result.indexCompacted.afterBytes)} Mo.`);

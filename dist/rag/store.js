@@ -2,8 +2,9 @@
  * Local, disposable vector index (problème 4, 13/08 — revised during
  * construction). Originally scoped as "SQLite + sqlite-vec"; built instead
  * on Node's built-in `node:sqlite` (experimental as of Node 22-24, but
- * zero third-party native dependency) with embeddings stored as plain JSON
- * and cosine similarity computed in JS at query time. A memory corpus is
+ * zero third-party native dependency) with cosine similarity computed in JS
+ * at query time. Embeddings were stored as JSON text until 10/12/2026, they
+ * are Float32 blobs since (see encodeEmbedding). A memory corpus is
  * small enough (dozens to low hundreds of files) that a specialized native
  * vector index buys nothing but install fragility across OS/arch — exactly
  * the kind of heavy infra this project avoids everywhere else.
@@ -31,6 +32,51 @@ export function cosineSimilarity(a, b) {
     if (normA === 0 || normB === 0)
         return 0;
     return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+/**
+ * 10/12/2026 : stored as raw Float32 bytes, not JSON text. Measured on the
+ * pro workstation's index (9 211 chunks): 74 MB of JSON (8 KB per 384-dim
+ * vector) cost 1.3 to 3 s to read and parse on every recall, against 0.09 s
+ * for the same vectors as blobs (19 MB). Float32 loses nothing: the model
+ * outputs Float32 in the first place.
+ *
+ * The column keeps its TEXT declaration: SQLite never converts a BLOB stored
+ * in a TEXT column, so an index written by 0.1.17 or earlier stays readable
+ * row by row (decodeEmbedding takes both) until migrateTextEmbeddings()
+ * rewrites it, under the refresh lock.
+ */
+export function encodeEmbedding(embedding) {
+    return new Uint8Array(Float32Array.from(embedding).buffer);
+}
+export function decodeEmbedding(stored) {
+    if (typeof stored === "string")
+        return Float32Array.from(JSON.parse(stored));
+    if (stored instanceof Uint8Array) {
+        // Copied, not viewed: a Float32Array view needs a 4-byte aligned offset,
+        // which nothing guarantees about the buffer SQLite hands back.
+        return new Float32Array(stored.buffer.slice(stored.byteOffset, stored.byteOffset + stored.byteLength));
+    }
+    throw new Error(`synapse: vecteur d'index illisible (type ${typeof stored})`);
+}
+/** Cosine of `query` against every row, best `topK` first: the same ranking
+ *  as VectorStore.search, without touching SQLite. */
+export function searchMatrix(vectors, query, topK) {
+    const { paths, dim, matrix, norms } = vectors;
+    let queryNorm = 0;
+    for (let i = 0; i < dim; i++)
+        queryNorm += (query[i] ?? 0) ** 2;
+    if (queryNorm === 0 || paths.length === 0)
+        return [];
+    queryNorm = Math.sqrt(queryNorm);
+    const scored = paths.map((path, row) => {
+        const offset = row * dim;
+        let dot = 0;
+        for (let i = 0; i < dim; i++)
+            dot += (query[i] ?? 0) * (matrix[offset + i] ?? 0);
+        const norm = norms[row] ?? 0;
+        return { path, score: norm === 0 ? 0 : dot / (queryNorm * norm) };
+    });
+    return scored.sort((a, b) => b.score - a.score).slice(0, topK);
 }
 const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 /** Below this, a rewrite of the file buys nothing worth its disk writes. */
@@ -73,17 +119,54 @@ export class VectorStore {
     upsert(path, embedding) {
         this.db
             .prepare("INSERT INTO vectors (path, embedding) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET embedding = excluded.embedding")
-            .run(path, JSON.stringify(embedding));
+            .run(path, encodeEmbedding(embedding));
     }
     search(queryEmbedding, topK) {
+        return searchMatrix(this.loadVectorMatrix(), queryEmbedding, topK);
+    }
+    loadVectorMatrix() {
         const rows = this.db.prepare("SELECT path, embedding FROM vectors").all();
-        return rows
-            .map((row) => ({
-            path: row.path,
-            score: cosineSimilarity(queryEmbedding, JSON.parse(row.embedding)),
-        }))
-            .sort((a, b) => b.score - a.score)
-            .slice(0, topK);
+        const decoded = rows.map((row) => decodeEmbedding(row.embedding));
+        const dim = decoded.reduce((max, vector) => Math.max(max, vector.length), 0);
+        const matrix = new Float32Array(rows.length * dim);
+        const norms = new Float32Array(rows.length);
+        decoded.forEach((vector, row) => {
+            matrix.set(vector, row * dim);
+            let sum = 0;
+            for (const x of vector)
+                sum += x * x;
+            norms[row] = Math.sqrt(sum);
+        });
+        return { paths: rows.map((row) => row.path), dim, matrix, norms };
+    }
+    /** Rewrites as Float32 blobs every vector still stored as JSON text (an
+     *  index built by 0.1.17 or earlier), in one transaction. Returns how many
+     *  rows changed: zero on every run after the first. Only the refresh calls
+     *  it, under the refresh lock. */
+    migrateTextEmbeddings() {
+        const tables = [
+            { name: "vectors", key: "path" },
+            { name: "pending_chunks", key: "chunk_id" },
+        ];
+        let migrated = 0;
+        this.db.exec("BEGIN IMMEDIATE");
+        try {
+            for (const { name, key } of tables) {
+                const rows = this.db
+                    .prepare(`SELECT ${key} AS id, embedding FROM ${name} WHERE typeof(embedding) = 'text'`)
+                    .all();
+                const update = this.db.prepare(`UPDATE ${name} SET embedding = ? WHERE ${key} = ?`);
+                for (const row of rows)
+                    update.run(encodeEmbedding(decodeEmbedding(row.embedding)), row.id);
+                migrated += rows.length;
+            }
+            this.db.exec("COMMIT");
+        }
+        catch (err) {
+            this.db.exec("ROLLBACK");
+            throw err;
+        }
+        return migrated;
     }
     /** Wipes vectors, file hashes, AND the stored fingerprint — found 14/08
      *  (code review) missing the fingerprint reset: without it, a caller that
@@ -139,7 +222,7 @@ export class VectorStore {
         const rows = this.db
             .prepare("SELECT chunk_id, embedding FROM pending_chunks WHERE source_path = ?")
             .all(sourcePath);
-        return new Map(rows.map((r) => [r.chunk_id, JSON.parse(r.embedding)]));
+        return new Map(rows.map((r) => [r.chunk_id, Array.from(decodeEmbedding(r.embedding))]));
     }
     savePendingChunks(sourcePath, fileHash, chunks) {
         if (chunks.length === 0)
@@ -149,7 +232,7 @@ export class VectorStore {
         this.db.exec("BEGIN IMMEDIATE");
         try {
             for (const chunk of chunks)
-                insert.run(chunk.chunkId, sourcePath, fileHash, JSON.stringify(chunk.embedding));
+                insert.run(chunk.chunkId, sourcePath, fileHash, encodeEmbedding(chunk.embedding));
             this.db.exec("COMMIT");
         }
         catch (err) {
@@ -185,6 +268,19 @@ export class VectorStore {
         this.db
             .prepare("INSERT INTO meta (key, value) VALUES ('fingerprint', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
             .run(fingerprint);
+    }
+    /** Size and modification time of every corpus file the last time the index
+     *  was found current (see searchHub.ts/refreshHubIndex): lets an unchanged
+     *  corpus be recognised without opening a single file. Same meta table, so
+     *  clear() drops it along with the fingerprint. */
+    getStatManifest() {
+        const row = this.db.prepare("SELECT value FROM meta WHERE key = 'statManifest'").get();
+        return row?.value ?? null;
+    }
+    setStatManifest(manifest) {
+        this.db
+            .prepare("INSERT INTO meta (key, value) VALUES ('statManifest', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+            .run(manifest);
     }
     /** Who produced the stored vectors — DEFAULT_MODEL_ID plus the installed
      *  @huggingface/transformers version (see embeddingProvider.ts's

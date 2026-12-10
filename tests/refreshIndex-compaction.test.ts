@@ -40,8 +40,8 @@ async function refresh(): Promise<Awaited<ReturnType<typeof import("../src/comma
 function bloatIndex(): void {
   mkdirSync(join(hubDir, ".synapse"), { recursive: true });
   const store = new VectorStore(indexPath());
-  const big = Array.from({ length: 10_000 }, (_, i) => i / 10_000);
-  for (let i = 0; i < 20; i++) store.upsert(`junk-${i}`, big); // about 1.5 Mo, over the 1 Mo floor
+  const big = Array.from({ length: 20_000 }, (_, i) => i / 20_000); // 80 Ko per row as Float32
+  for (let i = 0; i < 20; i++) store.upsert(`junk-${i}`, big); // 1.6 Mo, over the 1 Mo floor
   store.clear();
   store.close();
 }

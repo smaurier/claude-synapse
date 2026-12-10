@@ -53,6 +53,9 @@ export interface RefreshIndexResult {
     /** False when the time ceiling cut the rebuild short (see refreshCeiling.ts). */
     indexCompleted: boolean;
     filesEmbedded: number;
+    /** Present only on the run that converted a 0.1.17-or-earlier index to
+     *  Float32 blobs: how many vectors it rewrote. */
+    vectorsMigrated?: number;
     /** Present only when the index file was rewritten to give its free pages back. */
     indexCompacted?: IndexCompaction;
     auditTriggered: boolean;
