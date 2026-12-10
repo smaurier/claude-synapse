@@ -81,9 +81,15 @@ export function applySupersession(results, corpus) {
  */
 export async function hybridSearchHub(hubClonePath, query, topK = 10, options = {}) {
     const corpus = loadHubCorpus(hubClonePath);
+    const semanticResults = await searchHub(hubClonePath, query, topK, options);
+    return mergeHybridResults(corpus, query, semanticResults, topK);
+}
+/** Exact matches of `query` in `corpus` first, then the semantic results
+ *  not already found exactly, then supersession: hybridSearchHub without
+ *  its I/O, for a caller that already holds the corpus and the scores. */
+export function mergeHybridResults(corpus, query, semanticResults, topK) {
     const exactPaths = findExactMatches(corpus, query);
     const exactSet = new Set(exactPaths);
-    const semanticResults = await searchHub(hubClonePath, query, topK, options);
     const merged = [
         ...exactPaths.map((path) => ({ path, score: 1, matchType: "exact" })),
         ...semanticResults.filter((r) => !exactSet.has(r.path)).map((r) => ({ ...r, matchType: "semantic" })),

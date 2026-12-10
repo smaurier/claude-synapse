@@ -11,23 +11,23 @@
  *    below this, results were consistently off-topic on that corpus.
  *  - MAX_RESULTS 5 : inject at most 5 paths; more fragments context
  *    without adding signal when scores are already weak.
- *  - MIN_PROMPT_WORDS 5 : bare acronyms ("RGAA", "LEP") are handled
- *    better by /brain-search (explicit, user-driven) than by a silent
- *    pre-inject — short prompts correlate with navigation commands
- *    and skill invocations, not content questions.
+ *  - MIN_PROMPT_WORDS 5 : see recallPrompt.ts.
  *
- * Exact matches (findExactMatches inside hybridSearchHub) are always
+ * Exact matches (findExactMatches inside mergeHybridResults) are always
  * kept regardless of score: a literal hit in the corpus is signal the
  * semantic model might miss on short or domain-specific terms.
+ *
+ * 10/12/2026 : this module only scores and formats. The search itself runs
+ * in the resident recall server (recallEngine.ts, recallServer.ts); the
+ * hook only talks to it (proactiveRecallCli.ts).
  */
-import { readLocalConfig, defaultLocalConfigPath } from "../config/config.js";
-import { hybridSearchHub } from "../rag/hybridSearch.js";
-import { defaultModelCacheDir, useModelCacheDir } from "../rag/embeddingProvider.js";
-import { loadHubCorpus } from "../rag/corpus.js";
 import { chunkFile } from "../rag/chunk.js";
+export { shouldSkip } from "./recallPrompt.js";
 const MIN_SCORE = 0.45;
 const MAX_RESULTS = 5;
-const MIN_PROMPT_WORDS = 5;
+/** Candidates scored before the MIN_SCORE filter: the contradiction scan
+ *  looks at all of them (see formatContradictionWarnings). */
+export const RECALL_CANDIDATES = MAX_RESULTS * 2;
 /**
  * Détecteur de contradictions (backlog #28, 24/08) — v1 large. The 10/08
  * incident this responds to wasn't a retrieval failure: the memory that
@@ -121,9 +121,6 @@ export function formatContradictionWarnings(results, corpusByPath) {
     const lines = flagged.map((r) => `- ${r.path}`);
     return `## ⚠️ Synapse — contrainte potentielle (vérifier avant de conseiller)\n\n${lines.join("\n")}`;
 }
-export function shouldSkip(prompt) {
-    return prompt.trim().split(/\s+/).filter(Boolean).length < MIN_PROMPT_WORDS;
-}
 export function filterAndFormatResults(results) {
     const relevant = results
         .filter((r) => r.matchType === "exact" || r.score >= MIN_SCORE)
@@ -136,18 +133,9 @@ export function filterAndFormatResults(results) {
     });
     return `## Synapse — relevant memories\n\n${lines.join("\n")}`;
 }
-export async function runProactiveRecall(pluginDataDir, prompt) {
-    if (shouldSkip(prompt))
-        return {};
-    const localConfig = readLocalConfig(defaultLocalConfigPath(pluginDataDir));
-    useModelCacheDir(defaultModelCacheDir(pluginDataDir));
-    // Lecture seule, jamais de reconstruction ici — backlog 51 (16/10/2026) :
-    // ce hook a 15 s, et ré-embedder un gros fichier modifié (274 Ko = 44 s)
-    // le faisait tuer avant d'avoir stampé le hash, puis repartir de zéro au
-    // prompt suivant. La reconstruction appartient au SessionStart (120 s) et
-    // au hook Stop asynchrone ; un index légèrement périmé est le prix accepté.
-    const results = await hybridSearchHub(localConfig.hubClonePath, prompt, MAX_RESULTS * 2, { refreshIndex: false });
-    const corpus = loadHubCorpus(localConfig.hubClonePath);
+/** The hook output for a set of candidates: contradiction warnings first,
+ *  then the memories that pass MIN_SCORE. `{}` when there is nothing to say. */
+export function buildRecallOutput(results, corpus) {
     const corpusByPath = new Map(corpus.map((f) => [f.path, f.content]));
     // Contradiction warnings are checked against the full raw candidate set,
     // not the MIN_SCORE-filtered one below — see formatContradictionWarnings.

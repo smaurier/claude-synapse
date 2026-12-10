@@ -41,6 +41,16 @@
             "statusMessage": "Synapse : radar de synchro git…"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/commands/recallWarmCli.js\" \"${CLAUDE_PLUGIN_DATA}\"",
+            "timeout": 10,
+            "async": true
+          }
+        ]
       }
     ],
     "PostCompact": [

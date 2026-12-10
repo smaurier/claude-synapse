@@ -34,7 +34,9 @@ Requires Node >= 22.5 (the local search index uses `node:sqlite`, a builtin from
 ## What you get
 
 - **Recall without asking.** Before Claude answers, Synapse searches your memory and hands it the
-  few notes that matter for this prompt.
+  few notes that matter for this prompt. A background process keeps the search model loaded so this
+  takes a fraction of a second; it starts with your session, is shared by all your sessions, and
+  exits after an hour without a prompt.
 - **Search it yourself.** `/brain-search` combines semantic and exact-match search, so names and
   acronyms are found too, not just ideas.
 - **Saved on its own.** At the end of every session, changes are committed and pushed, with the

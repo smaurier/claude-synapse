@@ -192,12 +192,16 @@ export async function searchIndex(
 ): Promise<SearchResult[]> {
   if (embedderIdentity !== null && store.getEmbedderIdentity() !== embedderIdentity) return [];
 
-  const currentPaths = new Set(corpus.map((f) => f.path));
-
   // Over-fetch at chunk granularity so that after collapsing to one result
   // per file, we still have up to topK distinct files to return.
-  const chunkResults = store.search(await embed(query), topK * 5);
+  return collapseChunkResults(store.search(await embed(query), topK * 5), corpus, topK);
+}
 
+/** Chunk-level hits down to one result per source file still in the corpus,
+ *  each carrying its best chunk: the second half of searchIndex, shared
+ *  with the recall server, which searches its in-memory matrix instead. */
+export function collapseChunkResults(chunkResults: SearchResult[], corpus: CorpusFile[], topK: number): SearchResult[] {
+  const currentPaths = new Set(corpus.map((f) => f.path));
   const bestPerFile = new Map<string, { score: number; chunkId: string }>();
   for (const r of chunkResults) {
     const path = sourcePathFromChunkId(r.path);

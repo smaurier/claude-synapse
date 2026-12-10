@@ -50,18 +50,23 @@ describe("useModelCacheDir", () => {
 // jour suivante. Vérification statique, sans charger le modèle.
 describe("contrat : qui charge le modèle redirige son cache", () => {
   const commandsDir = join(__dirname, "..", "src", "commands");
-  const reachesEmbedding = /\b(hybridSearchHub|searchHub|refreshHubIndex|synapseSearch|rebuildIndexIfStale)\b/;
+  const reachesEmbedding = /\b(hybridSearchHub|searchHub|refreshHubIndex|synapseSearch|rebuildIndexIfStale|embedQuery|embedLocal)\b/;
+  // Code only: a comment that NAMES a search function does not call it
+  // (10/12/2026, proactiveRecall.ts kept its comments after losing the call).
+  const codeOf = (file: string): string =>
+    readFileSync(join(commandsDir, file), "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
 
   const modules = readdirSync(commandsDir)
     .filter((f) => f.endsWith(".ts") && !f.endsWith("Cli.ts"))
-    .filter((f) => reachesEmbedding.test(readFileSync(join(commandsDir, f), "utf8")));
+    .filter((f) => reachesEmbedding.test(codeOf(f)));
 
   it("recense bien les trois modules connus (sinon la liste a bougé : relire ce test)", () => {
-    expect(modules.sort()).toEqual(["brainSearch.ts", "proactiveRecall.ts", "refreshIndex.ts"]);
+    expect(modules.sort()).toEqual(["brainSearch.ts", "recallEngine.ts", "refreshIndex.ts"]);
   });
 
   it.each(modules)("%s appelle useModelCacheDir(defaultModelCacheDir(pluginDataDir))", (file) => {
-    const source = readFileSync(join(commandsDir, file), "utf8");
-    expect(source).toMatch(/useModelCacheDir\(defaultModelCacheDir\(pluginDataDir\)\)/);
+    expect(codeOf(file)).toMatch(/useModelCacheDir\(defaultModelCacheDir\(pluginDataDir\)\)/);
   });
 });
