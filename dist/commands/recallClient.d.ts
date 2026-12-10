@@ -4,7 +4,7 @@
  * node:net, see recallEndpoint.ts for why.
  */
 import { type RecallServerStatus } from "./recallEndpoint.js";
-export type RecallFailure = "injoignable" | "trop lent" | "non authentifié";
+export type RecallFailure = "injoignable" | "trop lent" | "non authentifié" | "coupé";
 export interface RecallAnswer {
     output: Record<string, string>;
     /** Absent when the server answered in time. */
@@ -34,7 +34,10 @@ export declare function isListening(endpoint: string, timeoutMs: number): Promis
  */
 export declare function requestRecall(options: RequestRecallOptions): Promise<RecallAnswer>;
 /** Starts `serverScript` with `args`, detached from the hook: the hook exits
- *  in milliseconds, the server stays until it has been idle long enough. */
-export declare function startDetached(serverScript: string, args: string[]): void;
+ *  in milliseconds, the server stays until it has been idle long enough.
+ *  `cwd` matters on Windows: a process holds its working directory, and the
+ *  hook's is the user's project, which could then not be renamed or deleted
+ *  for as long as the server lives. */
+export declare function startDetached(serverScript: string, args: string[], cwd: string): void;
 /** Why the recall was abandoned, in the words of recall-timeouts.log. */
-export declare function describeFailure(answer: RecallAnswer, status: RecallServerStatus | null): string;
+export declare function describeFailure(answer: RecallAnswer, status: RecallServerStatus | null, coolingDown?: boolean): string;

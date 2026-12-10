@@ -15,7 +15,14 @@ export interface RecallEngineDeps {
     /** Who produced the query vectors. Defaults to the installed model and
      *  library (embedderIdentity.ts); `null` means unverifiable. */
     embedderIdentity?: string | null;
+    log?: (message: string) => void;
 }
+/** Characters kept from each end of a longer prompt (a pasted log, a whole
+ *  document): tokenizing it all would hold the server's thread for nothing,
+ *  only 4 windows are embedded (embedQuery) and an exact match of a text
+ *  that long cannot happen. */
+export declare const PROMPT_CAP_CHARS = 16000;
+export declare function capPrompt(prompt: string): string;
 export declare class RecallEngine {
     private readonly pluginDataDir;
     private readonly deps;
@@ -28,7 +35,11 @@ export declare class RecallEngine {
     get corpusFilesRead(): number;
     /** Loads the model, the index and the corpus before the first prompt. */
     warm(): Promise<void>;
-    recall(prompt: string): Promise<Record<string, string>>;
+    recall(rawPrompt: string): Promise<Record<string, string>>;
+    /** Never throws for the index: an index that cannot be read right now
+     *  (a refresh holding it, a model pin mismatch, a damaged file) leaves the
+     *  previous copy in service, or none, and exact matches still work. The
+     *  stamp is not recorded, so the next prompt tries again. */
     private load;
     private readIndex;
     private embed;

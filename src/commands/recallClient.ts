@@ -9,7 +9,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 import { recallProof, type RecallServerStatus } from "./recallEndpoint.js";
 
-export type RecallFailure = "injoignable" | "trop lent" | "non authentifié";
+export type RecallFailure = "injoignable" | "trop lent" | "non authentifié" | "coupé";
 
 export interface RecallAnswer {
   output: Record<string, string>;
@@ -82,9 +82,11 @@ function exchange(socket: Socket, key: string, prompt: string, timeoutMs: number
         try {
           message = JSON.parse(line) as typeof message;
         } catch {
-          return settle(proven ? { output: {} } : { failure: "non authentifié" });
+          // Garbled, not forged: no key rotation for a line nobody signed.
+          return settle(proven ? { output: {} } : { failure: "injoignable" });
         }
         if (!proven) {
+          // A readable answer that is not the proof: someone else is there.
           if (!isProof(message.proof, recallProof(key, nonce))) return settle({ failure: "non authentifié" });
           proven = true;
           socket.write(`${JSON.stringify({ prompt })}\n`);
@@ -93,10 +95,10 @@ function exchange(socket: Socket, key: string, prompt: string, timeoutMs: number
         }
       }
     });
-    // A connection lost before the proof is not an impostor, just no answer:
-    // only a WRONG proof rotates the key.
-    socket.on("error", () => settle(proven ? { output: {} } : { failure: "injoignable" }));
-    socket.on("close", () => settle(proven ? { output: {} } : { failure: "injoignable" }));
+    // Lost before the proof: no answer, not an impostor. Lost after it: the
+    // server dropped the request (it gave up on it, or exited).
+    socket.on("error", () => settle({ failure: proven ? "coupé" : "injoignable" }));
+    socket.on("close", () => settle({ failure: proven ? "coupé" : "injoignable" }));
     socket.write(`${JSON.stringify({ nonce })}\n`);
   });
 }
@@ -147,16 +149,21 @@ export async function requestRecall(options: RequestRecallOptions): Promise<Reca
 }
 
 /** Starts `serverScript` with `args`, detached from the hook: the hook exits
- *  in milliseconds, the server stays until it has been idle long enough. */
-export function startDetached(serverScript: string, args: string[]): void {
-  const child = spawn(process.execPath, [serverScript, ...args], { detached: true, stdio: "ignore", windowsHide: true });
+ *  in milliseconds, the server stays until it has been idle long enough.
+ *  `cwd` matters on Windows: a process holds its working directory, and the
+ *  hook's is the user's project, which could then not be renamed or deleted
+ *  for as long as the server lives. */
+export function startDetached(serverScript: string, args: string[], cwd: string): void {
+  const child = spawn(process.execPath, [serverScript, ...args], { cwd, detached: true, stdio: "ignore", windowsHide: true });
   child.on("error", () => {});
   child.unref();
 }
 
 /** Why the recall was abandoned, in the words of recall-timeouts.log. */
-export function describeFailure(answer: RecallAnswer, status: RecallServerStatus | null): string {
+export function describeFailure(answer: RecallAnswer, status: RecallServerStatus | null, coolingDown = false): string {
   if (answer.failure === "non authentifié") return "serveur non authentifié, clé renouvelée";
+  if (answer.failure === "coupé") return "connexion coupée par le serveur";
+  if (answer.failure === "injoignable" && coolingDown) return "serveur en échec récent, pas relancé";
   if (answer.failure === "injoignable") return answer.startedServer ? "serveur lancé, pas encore à l'écoute" : "serveur injoignable";
   return status && status.readyAt === null ? "serveur en chauffe" : "réponse trop lente";
 }

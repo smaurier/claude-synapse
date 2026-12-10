@@ -44,6 +44,34 @@ afterAll(() => {
   vi.doUnmock("@huggingface/transformers");
 });
 
+describe("un chargement du modèle raté", () => {
+  it("n'est pas gardé en cache : l'appel suivant réessaie (le serveur de rappel vit des heures)", async () => {
+    let attempts = 0;
+    vi.resetModules();
+    vi.doMock("@huggingface/transformers", () => {
+      const base = fakeTransformers();
+      return {
+        ...base,
+        AutoTokenizer: {
+          from_pretrained: async (...args: unknown[]) => {
+            attempts += 1;
+            if (attempts === 1) throw new Error("téléchargement interrompu");
+            return (base.AutoTokenizer as { from_pretrained: (...a: unknown[]) => Promise<unknown> }).from_pretrained(...args);
+          },
+        },
+      };
+    });
+    const fresh = await import("../src/rag/embeddingProvider.js");
+
+    await expect(fresh.embedQuery("une question qui échoue d'abord")).rejects.toThrow(/interrompu/);
+    await expect(fresh.embedQuery("la même question, plus tard")).resolves.toHaveLength(2);
+    expect(attempts).toBe(2);
+
+    vi.resetModules();
+    vi.doMock("@huggingface/transformers", fakeTransformers);
+  });
+});
+
 describe("spreadPick", () => {
   it("garde tout quand il y a assez de place", () => {
     expect(provider.spreadPick([1, 2, 3], 4)).toEqual([1, 2, 3]);

@@ -55,9 +55,11 @@ function exchange(socket, key, prompt, timeoutMs) {
                     message = JSON.parse(line);
                 }
                 catch {
-                    return settle(proven ? { output: {} } : { failure: "non authentifié" });
+                    // Garbled, not forged: no key rotation for a line nobody signed.
+                    return settle(proven ? { output: {} } : { failure: "injoignable" });
                 }
                 if (!proven) {
+                    // A readable answer that is not the proof: someone else is there.
                     if (!isProof(message.proof, recallProof(key, nonce)))
                         return settle({ failure: "non authentifié" });
                     proven = true;
@@ -68,10 +70,10 @@ function exchange(socket, key, prompt, timeoutMs) {
                 }
             }
         });
-        // A connection lost before the proof is not an impostor, just no answer:
-        // only a WRONG proof rotates the key.
-        socket.on("error", () => settle(proven ? { output: {} } : { failure: "injoignable" }));
-        socket.on("close", () => settle(proven ? { output: {} } : { failure: "injoignable" }));
+        // Lost before the proof: no answer, not an impostor. Lost after it: the
+        // server dropped the request (it gave up on it, or exited).
+        socket.on("error", () => settle({ failure: proven ? "coupé" : "injoignable" }));
+        socket.on("close", () => settle({ failure: proven ? "coupé" : "injoignable" }));
         socket.write(`${JSON.stringify({ nonce })}\n`);
     });
 }
@@ -119,16 +121,23 @@ export async function requestRecall(options) {
     }
 }
 /** Starts `serverScript` with `args`, detached from the hook: the hook exits
- *  in milliseconds, the server stays until it has been idle long enough. */
-export function startDetached(serverScript, args) {
-    const child = spawn(process.execPath, [serverScript, ...args], { detached: true, stdio: "ignore", windowsHide: true });
+ *  in milliseconds, the server stays until it has been idle long enough.
+ *  `cwd` matters on Windows: a process holds its working directory, and the
+ *  hook's is the user's project, which could then not be renamed or deleted
+ *  for as long as the server lives. */
+export function startDetached(serverScript, args, cwd) {
+    const child = spawn(process.execPath, [serverScript, ...args], { cwd, detached: true, stdio: "ignore", windowsHide: true });
     child.on("error", () => { });
     child.unref();
 }
 /** Why the recall was abandoned, in the words of recall-timeouts.log. */
-export function describeFailure(answer, status) {
+export function describeFailure(answer, status, coolingDown = false) {
     if (answer.failure === "non authentifié")
         return "serveur non authentifié, clé renouvelée";
+    if (answer.failure === "coupé")
+        return "connexion coupée par le serveur";
+    if (answer.failure === "injoignable" && coolingDown)
+        return "serveur en échec récent, pas relancé";
     if (answer.failure === "injoignable")
         return answer.startedServer ? "serveur lancé, pas encore à l'écoute" : "serveur injoignable";
     return status && status.readyAt === null ? "serveur en chauffe" : "réponse trop lente";

@@ -19,37 +19,89 @@
  * the previous version.
  */
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const KEY_FILE = "recall-server.key";
 const STATUS_FILE = "recall-server.json";
 const LOG_FILE = "recall-server.log";
+const FAILURE_FILE = "recall-server.failed";
 /** A Unix socket path longer than this fails to bind on macOS (104 bytes). */
 const MAX_SOCKET_PATH_BYTES = 100;
 const MAX_LOG_BYTES = 1024 * 1024;
-export function recallKey(pluginDataDir) {
-    const path = join(pluginDataDir, KEY_FILE);
+/** No new server within this window after one gave up (recallServerCli). */
+export const RESTART_COOLDOWN_MS = 60_000;
+/** The key, or null when there is none (yet, or any more). Never creates it. */
+export function readRecallKey(pluginDataDir) {
     try {
-        writeFileSync(path, randomBytes(16).toString("hex"), { flag: "wx", mode: 0o600 });
+        const key = readFileSync(join(pluginDataDir, KEY_FILE), "utf8").trim();
+        return key === "" ? null : key;
+    }
+    catch {
+        return null;
+    }
+}
+/**
+ * The key, created on first use. Written whole to a temporary file then
+ * linked into place, which fails if the key already exists: a concurrent
+ * reader never sees a half-written key, and two first uses agree on one.
+ * Read ONCE per process and passed around (recallEndpoint, recallProof):
+ * reading it twice would let a rotation in between pair a channel name
+ * with the wrong key.
+ */
+export function recallKey(pluginDataDir) {
+    const existing = readRecallKey(pluginDataDir);
+    if (existing)
+        return existing;
+    const path = join(pluginDataDir, KEY_FILE);
+    const draft = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+    writeFileSync(draft, randomBytes(16).toString("hex"), { mode: 0o600 });
+    try {
+        linkSync(draft, path);
     }
     catch (err) {
         if (err.code !== "EEXIST")
             throw err;
     }
-    return readFileSync(path, "utf8").trim();
+    finally {
+        rmSync(draft, { force: true });
+    }
+    const key = readRecallKey(pluginDataDir);
+    if (!key)
+        throw new Error("synapse: clé du serveur de rappel illisible");
+    return key;
 }
 /** Drops the key: the next hook draws a new one, hence a new channel name. */
 export function rotateRecallKey(pluginDataDir) {
     rmSync(join(pluginDataDir, KEY_FILE), { force: true });
 }
-/** What the real server answers to `nonce`, and nobody without the key can. */
+/** What the real server answers to `nonce`, and nobody without the key can.
+ *  Labelled, so this HMAC can never be mistaken for another use of the key. */
 export function recallProof(key, nonce) {
-    return createHmac("sha256", key).update(nonce).digest("hex");
+    return createHmac("sha256", key).update(`synapse-recall-v1\0${nonce}`).digest("hex");
 }
-export function recallEndpoint(pluginDataDir, version, platform = process.platform) {
+/** Remembers that a server gave up, so hooks wait RESTART_COOLDOWN_MS
+ *  before starting another instead of paying a doomed start per prompt. */
+export function markRecallServerFailure(pluginDataDir, now = new Date()) {
+    try {
+        writeFileSync(join(pluginDataDir, FAILURE_FILE), now.toISOString(), "utf8");
+    }
+    catch {
+        // Best effort: without the marker, the next prompt simply tries again.
+    }
+}
+export function recallServerRecentlyFailed(pluginDataDir, now = Date.now()) {
+    try {
+        const failedAt = Date.parse(readFileSync(join(pluginDataDir, FAILURE_FILE), "utf8"));
+        return Number.isFinite(failedAt) && now - failedAt < RESTART_COOLDOWN_MS;
+    }
+    catch {
+        return false;
+    }
+}
+export function recallEndpoint(pluginDataDir, version, key, platform = process.platform) {
     const id = createHash("sha256")
-        .update(`${recallKey(pluginDataDir)}\0${version}\0${resolve(pluginDataDir)}`)
+        .update(`${key}\0${version}\0${resolve(pluginDataDir)}`)
         .digest("hex")
         .slice(0, 24);
     if (platform === "win32")

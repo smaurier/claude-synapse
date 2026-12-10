@@ -18,12 +18,29 @@
  * update talks to a server of its own version, never to one left running by
  * the previous version.
  */
+/** No new server within this window after one gave up (recallServerCli). */
+export declare const RESTART_COOLDOWN_MS = 60000;
+/** The key, or null when there is none (yet, or any more). Never creates it. */
+export declare function readRecallKey(pluginDataDir: string): string | null;
+/**
+ * The key, created on first use. Written whole to a temporary file then
+ * linked into place, which fails if the key already exists: a concurrent
+ * reader never sees a half-written key, and two first uses agree on one.
+ * Read ONCE per process and passed around (recallEndpoint, recallProof):
+ * reading it twice would let a rotation in between pair a channel name
+ * with the wrong key.
+ */
 export declare function recallKey(pluginDataDir: string): string;
 /** Drops the key: the next hook draws a new one, hence a new channel name. */
 export declare function rotateRecallKey(pluginDataDir: string): void;
-/** What the real server answers to `nonce`, and nobody without the key can. */
+/** What the real server answers to `nonce`, and nobody without the key can.
+ *  Labelled, so this HMAC can never be mistaken for another use of the key. */
 export declare function recallProof(key: string, nonce: string): string;
-export declare function recallEndpoint(pluginDataDir: string, version: string, platform?: NodeJS.Platform): string;
+/** Remembers that a server gave up, so hooks wait RESTART_COOLDOWN_MS
+ *  before starting another instead of paying a doomed start per prompt. */
+export declare function markRecallServerFailure(pluginDataDir: string, now?: Date): void;
+export declare function recallServerRecentlyFailed(pluginDataDir: string, now?: number): boolean;
+export declare function recallEndpoint(pluginDataDir: string, version: string, key: string, platform?: NodeJS.Platform): string;
 /** The plugin version, read from the package.json at the plugin root. */
 export declare function pluginVersion(pluginRoot: string): string;
 export interface RecallServerStatus {

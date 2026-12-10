@@ -53,7 +53,13 @@ let tokenizerPromise: Promise<PreTrainedTokenizer> | null = null;
 let extractorPromise: Promise<FeatureExtractionPipeline> | null = null;
 
 async function getTokenizer(): Promise<PreTrainedTokenizer> {
-  tokenizerPromise ??= AutoTokenizer.from_pretrained(MODEL_ID);
+  // A failed load is forgotten, not cached: in a long-lived process (the
+  // recall server) one transient failure would otherwise fail every later
+  // call until the process died.
+  tokenizerPromise ??= AutoTokenizer.from_pretrained(MODEL_ID).catch((err: unknown) => {
+    tokenizerPromise = null;
+    throw err;
+  });
   return tokenizerPromise;
 }
 
@@ -64,7 +70,10 @@ async function getExtractor(): Promise<FeatureExtractionPipeline> {
   // variant. Same 384-dim output; not re-validated for embedding-quality
   // loss vs fp32 (quantization is a known, generally small trade-off for
   // sentence-similarity tasks, but that's an assumption, not measured here).
-  extractorPromise ??= pipeline("feature-extraction", MODEL_ID, { dtype: "q8" });
+  extractorPromise ??= pipeline("feature-extraction", MODEL_ID, { dtype: "q8" }).catch((err: unknown) => {
+    extractorPromise = null;
+    throw err;
+  });
   return extractorPromise;
 }
 

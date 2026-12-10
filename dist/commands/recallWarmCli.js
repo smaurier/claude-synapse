@@ -10,15 +10,18 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defaultLocalConfigPath } from "../config/config.js";
 import { isListening, startDetached } from "./recallClient.js";
-import { pluginVersion, recallEndpoint } from "./recallEndpoint.js";
+import { pluginVersion, recallEndpoint, recallKey, recallServerRecentlyFailed } from "./recallEndpoint.js";
 async function main() {
     const [pluginDataDir] = process.argv.slice(2);
     if (!pluginDataDir || !existsSync(defaultLocalConfigPath(pluginDataDir)))
         return;
-    const endpoint = recallEndpoint(pluginDataDir, pluginVersion(fileURLToPath(new URL("../../", import.meta.url))));
+    if (recallServerRecentlyFailed(pluginDataDir))
+        return;
+    const version = pluginVersion(fileURLToPath(new URL("../../", import.meta.url)));
+    const endpoint = recallEndpoint(pluginDataDir, version, recallKey(pluginDataDir));
     if (await isListening(endpoint, 500))
         return;
-    startDetached(fileURLToPath(new URL("./recallServerCli.js", import.meta.url)), [pluginDataDir]);
+    startDetached(fileURLToPath(new URL("./recallServerCli.js", import.meta.url)), [pluginDataDir], pluginDataDir);
 }
 void main()
     .catch(() => { })

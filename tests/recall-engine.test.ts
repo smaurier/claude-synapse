@@ -134,6 +134,23 @@ describe("RecallEngine", () => {
     expect(recall.corpusFilesRead).toBe(0);
   });
 
+  it("un index illisible ne fait pas échouer le rappel : les correspondances exactes restent, et c'est noté", async () => {
+    rmTree(join(hub, ".synapse"));
+    mkdirSync(join(hub, ".synapse"), { recursive: true });
+    writeFileSync(indexPath(), "ceci n'est pas une base SQLite, mais un fichier abîmé", "utf8");
+    const logged: string[] = [];
+    const recall = new RecallEngine(pluginDataDir, {
+      embedderIdentity: "toy@1",
+      embedQuery: async (text) => toyEmbed(text),
+      log: (message) => logged.push(message),
+    });
+
+    const output = await recall.recall("Le chat dort sur le canapé");
+
+    expect(output.additionalContext).toContain("- chat.md (exact)");
+    expect(logged.join("\n")).toMatch(/index illisible pour l'instant, rappel exact seulement/);
+  });
+
   it("sans index, répond sans planter et sans créer de fichier", async () => {
     rmTree(join(hub, ".synapse"));
 

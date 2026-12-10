@@ -19,6 +19,15 @@ import { collapseChunkResults } from "../rag/search.js";
 import { searchMatrix, VectorStore } from "../rag/store.js";
 import { buildRecallOutput, RECALL_CANDIDATES } from "./proactiveRecall.js";
 import { shouldSkip } from "./recallPrompt.js";
+const INDEX_BUSY_TIMEOUT_MS = 200;
+/** Characters kept from each end of a longer prompt (a pasted log, a whole
+ *  document): tokenizing it all would hold the server's thread for nothing,
+ *  only 4 windows are embedded (embedQuery) and an exact match of a text
+ *  that long cannot happen. */
+export const PROMPT_CAP_CHARS = 16_000;
+export function capPrompt(prompt) {
+    return prompt.length <= 2 * PROMPT_CAP_CHARS ? prompt : `${prompt.slice(0, PROMPT_CAP_CHARS)}\n${prompt.slice(-PROMPT_CAP_CHARS)}`;
+}
 const EMPTY_MATRIX = { paths: [], dim: 0, matrix: new Float32Array(0), norms: new Float32Array(0) };
 function fileStamp(path) {
     try {
@@ -49,9 +58,10 @@ export class RecallEngine {
         this.load(readLocalConfig(defaultLocalConfigPath(this.pluginDataDir)).hubClonePath);
         await this.embed("préchauffage du rappel de la mémoire");
     }
-    async recall(prompt) {
-        if (shouldSkip(prompt))
+    async recall(rawPrompt) {
+        if (shouldSkip(rawPrompt))
             return {};
+        const prompt = capPrompt(rawPrompt);
         const { hubClonePath } = readLocalConfig(defaultLocalConfigPath(this.pluginDataDir));
         const { corpus, index } = this.load(hubClonePath);
         const query = await this.embed(prompt);
@@ -60,6 +70,10 @@ export class RecallEngine {
             : [];
         return buildRecallOutput(mergeHybridResults(corpus, prompt, semantic, RECALL_CANDIDATES), corpus);
     }
+    /** Never throws for the index: an index that cannot be read right now
+     *  (a refresh holding it, a model pin mismatch, a damaged file) leaves the
+     *  previous copy in service, or none, and exact matches still work. The
+     *  stamp is not recorded, so the next prompt tries again. */
     load(hubClonePath) {
         const corpus = this.corpusCache.load(resolveCorpusRoot(hubClonePath));
         const indexPath = join(hubClonePath, ".synapse", "index.sqlite");
@@ -69,19 +83,18 @@ export class RecallEngine {
                 this.index = this.readIndex(hubClonePath, indexPath, stamp);
             }
             catch (err) {
-                // A refresh holding the index (VACUUM): keep serving the previous
-                // copy, the stamp stays stale so the next prompt tries again.
-                if (!this.index)
-                    throw err;
+                this.deps.log?.(`index illisible pour l'instant, ${this.index ? "copie précédente gardée" : "rappel exact seulement"} : ${err instanceof Error ? err.message : String(err)}`);
             }
         }
-        return { corpus, index: this.index ?? { stamp, vectors: EMPTY_MATRIX, comparable: false } };
+        return { corpus, index: this.index ?? { stamp: "aucun", vectors: EMPTY_MATRIX, comparable: false } };
     }
     readIndex(hubClonePath, indexPath, stamp) {
         ensurePinnedEmbeddingModel(hubClonePath);
         if (stamp === "absent")
             return { stamp, vectors: EMPTY_MATRIX, comparable: false };
-        const store = new VectorStore(indexPath);
+        // A short wait on a lock held by the refresh: this runs on the server's
+        // only thread, and every session's handshake waits behind it.
+        const store = new VectorStore(indexPath, { busyTimeoutMs: INDEX_BUSY_TIMEOUT_MS });
         try {
             const vectors = store.loadVectorMatrix();
             const identity = this.deps.embedderIdentity !== undefined ? this.deps.embedderIdentity : getEmbedderIdentity();

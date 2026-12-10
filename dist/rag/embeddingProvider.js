@@ -46,7 +46,13 @@ export function useModelCacheDir(dir) {
 let tokenizerPromise = null;
 let extractorPromise = null;
 async function getTokenizer() {
-    tokenizerPromise ??= AutoTokenizer.from_pretrained(MODEL_ID);
+    // A failed load is forgotten, not cached: in a long-lived process (the
+    // recall server) one transient failure would otherwise fail every later
+    // call until the process died.
+    tokenizerPromise ??= AutoTokenizer.from_pretrained(MODEL_ID).catch((err) => {
+        tokenizerPromise = null;
+        throw err;
+    });
     return tokenizerPromise;
 }
 async function getExtractor() {
@@ -56,7 +62,10 @@ async function getExtractor() {
     // variant. Same 384-dim output; not re-validated for embedding-quality
     // loss vs fp32 (quantization is a known, generally small trade-off for
     // sentence-similarity tasks, but that's an assumption, not measured here).
-    extractorPromise ??= pipeline("feature-extraction", MODEL_ID, { dtype: "q8" });
+    extractorPromise ??= pipeline("feature-extraction", MODEL_ID, { dtype: "q8" }).catch((err) => {
+        extractorPromise = null;
+        throw err;
+    });
     return extractorPromise;
 }
 function toTokenizerAdapter(tokenizer) {

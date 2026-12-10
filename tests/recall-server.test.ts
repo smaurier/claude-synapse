@@ -11,8 +11,11 @@ import {
   logRecallServer,
   readRecallServerStatus,
   recallEndpoint,
+  markRecallServerFailure,
+  readRecallKey,
   recallKey,
   recallProof,
+  recallServerRecentlyFailed,
   rotateRecallKey,
   recallServerLogPath,
   writeRecallServerStatus,
@@ -39,8 +42,8 @@ async function serve(handler: RecallHandler = echo, idleMs?: number): Promise<Ru
 
 beforeEach(() => {
   dataDir = mkdtempSync(join(tmpdir(), "synapse-recall-server-"));
-  endpoint = recallEndpoint(dataDir, "test");
   key = recallKey(dataDir);
+  endpoint = recallEndpoint(dataDir, "test", key);
 });
 
 afterEach(async () => {
@@ -50,18 +53,19 @@ afterEach(async () => {
 
 describe("recallEndpoint", () => {
   it("donne le même canal pour le même dossier et la même version", () => {
-    expect(recallEndpoint(dataDir, "test")).toBe(endpoint);
+    expect(recallEndpoint(dataDir, "test", key)).toBe(endpoint);
   });
 
   it("change de canal avec la version : une session mise à jour ne parle pas à l'ancien serveur", () => {
-    expect(recallEndpoint(dataDir, "autre")).not.toBe(endpoint);
+    expect(recallEndpoint(dataDir, "autre", key)).not.toBe(endpoint);
   });
 
   it("tire une clé au hasard par dossier : le nom du canal ne se devine pas depuis un autre compte", () => {
     const other = mkdtempSync(join(tmpdir(), "synapse-recall-server-"));
     try {
       expect(readFileSync(join(dataDir, "recall-server.key"), "utf8")).toMatch(/^[0-9a-f]{32}$/);
-      expect(recallEndpoint(other, "test").replace(other, "")).not.toBe(endpoint.replace(dataDir, ""));
+      expect(recallKey(other)).not.toBe(key);
+      expect(recallEndpoint(other, "test", recallKey(other)).replace(other, "")).not.toBe(endpoint.replace(dataDir, ""));
     } finally {
       rmTree(other);
     }
@@ -71,11 +75,11 @@ describe("recallEndpoint", () => {
     const deep = join(dataDir, "x".repeat(110));
     mkdirSync(deep);
 
-    expect(Buffer.byteLength(recallEndpoint(deep, "test", "linux"))).toBeLessThanOrEqual(104);
+    expect(Buffer.byteLength(recallEndpoint(deep, "test", key, "linux"))).toBeLessThanOrEqual(104);
   });
 
   it("sous Windows, un tube nommé", () => {
-    expect(recallEndpoint(dataDir, "test", "win32")).toMatch(/^\\\\\.\\pipe\\synapse-recall-[0-9a-f]{24}$/);
+    expect(recallEndpoint(dataDir, "test", key, "win32")).toMatch(/^\\\\\.\\pipe\\synapse-recall-[0-9a-f]{24}$/);
   });
 });
 
@@ -251,7 +255,8 @@ describe("un imposteur sur le canal", () => {
   it("une clé renouvelée donne un autre canal : l'imposteur reste derrière", () => {
     rotateRecallKey(dataDir);
 
-    expect(recallEndpoint(dataDir, "test")).not.toBe(endpoint);
+    expect(readRecallKey(dataDir)).toBeNull();
+    expect(recallEndpoint(dataDir, "test", recallKey(dataDir))).not.toBe(endpoint);
   });
 
   it("le vrai serveur refuse une connexion qui saute la poignée de main", async () => {

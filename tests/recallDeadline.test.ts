@@ -96,7 +96,19 @@ describe("contrat : le hook n'importe rien de lourd", () => {
     expect(specs.filter((s) => s.includes("/rag/") || s.includes("transformers") || s.includes("sqlite"))).toEqual([]);
   });
 
-  it("le contrat sait rougir : le serveur, lui, charge le moteur", () => {
-    expect([...closure("recallServerCli.ts")]).toContain("recallEngine.ts");
+  it("le contrat sait rougir : le moteur, lui, charge l'index et le modèle", () => {
+    const specs = [...closure("recallEngine.ts")].flatMap(importsOf);
+
+    expect(specs.some((s) => s.includes("/rag/"))).toBe(true);
+  });
+
+  // Listening first makes the channel the lock: a second server started at
+  // the same moment must find it taken before paying seconds of imports.
+  it("le serveur ne charge le moteur qu'après avoir pris le canal", () => {
+    const source = readFileSync(join(commandsDir, "recallServerCli.ts"), "utf8");
+
+    expect([...closure("recallServerCli.ts")]).not.toContain("recallEngine.ts");
+    expect(source).toContain('import("./recallEngine.js")');
+    expect(source.indexOf("await startRecallServer(")).toBeLessThan(source.indexOf("await loadEngine()"));
   });
 });
